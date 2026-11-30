@@ -121,7 +121,7 @@ test("reopening the lightbox while it fades out keeps it open", { skip }, async 
 
 test("lightbox: arrows, counter, Tab wraps, background and back-to-top are inert", { skip }, async () => {
   const p = await page();
-  await p.evaluate(() => window.scrollTo(0, 2000));
+  await p.evaluate(() => window.scrollTo({ top: 2000, behavior: "instant" }));
   await p.click(".gallery-trigger");
   const counter = () => p.textContent(".lightbox-counter");
   const first = await counter();
@@ -195,6 +195,9 @@ test("the mobile menu doesn't reappear after the window is widened and narrowed 
   await p.click("#nav-toggle");
   assert.deepEqual(await menuOpen(p), [true, "true"]);
   await p.setViewportSize({ width: 1280, height: 800 });
+  // A real resize passes through frames; wait for the wide layout to apply
+  await p.waitForFunction(() => !matchMedia("(max-width: 940px)").matches);
+  await p.waitForFunction(() => !document.getElementById("nav-menu").classList.contains("open"), null, { timeout: 2000 });
   await p.setViewportSize({ width: 400, height: 800 });
   assert.deepEqual(await menuOpen(p), [false, "false"]);
   await p.close();
@@ -208,5 +211,20 @@ test("opening the lightbox closes the menus underneath it", { skip }, async () =
   assert.deepEqual([await menuOpen(p), await langOpen(p)], [[false, "false"], false]);
   await p.keyboard.press("Escape");
   assert.equal((await lightboxState(p)).isOpen, false);
+  await p.close();
+});
+
+const activeLink = (p) =>
+  p.evaluate(() => [...document.querySelectorAll(".nav-menu a.active")].map((a) => a.getAttribute("href")).join(" "));
+
+const jumpTo = (p, top) => p.evaluate((top) => window.scrollTo({ top: top ?? document.body.scrollHeight, behavior: "instant" }), top);
+
+test("the nav link of the section being read is highlighted", { skip }, async () => {
+  const p = await page();
+  await p.evaluate(() => document.getElementById("industrial").scrollIntoView({ behavior: "instant" }));
+  await p.waitForFunction(() => document.querySelector(".nav-menu a.active")?.getAttribute("href") === "#industrial");
+  await jumpTo(p);
+  await p.waitForTimeout(300);
+  assert.equal(await activeLink(p), "#contato");
   await p.close();
 });

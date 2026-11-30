@@ -157,6 +157,47 @@
   }
 
   // ==========================================================================
+  // Active nav link on scroll (IntersectionObserver — no forced layout reads)
+  // ==========================================================================
+
+  const sections = document.querySelectorAll(".section[id]");
+  const navLinks = document.querySelectorAll(".nav-menu a[href^='#']");
+
+  if (sections.length && navLinks.length && "IntersectionObserver" in window) {
+    const sectionObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          const id = entry.target.getAttribute("id");
+          navLinks.forEach((link) => {
+            link.classList.toggle("active", link.getAttribute("href") === "#" + id);
+          });
+        });
+      },
+      { rootMargin: "-40% 0px -55% 0px" }
+    );
+
+    sections.forEach((section) => sectionObserver.observe(section));
+
+    // The last section can't always be scrolled far enough to cross the
+    // observer's band above (there's a footer after it, and nothing pulls
+    // the band down to meet it), so it can get stuck showing the previous
+    // section as active. Patch that specific case cheaply — one
+    // getBoundingClientRect call on a single element, not a per-section
+    // loop like the old scroll handler this replaced.
+    const lastSection = sections[sections.length - 1];
+
+    function highlightLastLinkPastFold() {
+      if (lastSection.getBoundingClientRect().bottom > window.innerHeight + 2) return;
+      navLinks.forEach((link) => link.classList.remove("active"));
+      navLinks[navLinks.length - 1].classList.add("active");
+    }
+
+    window.addEventListener("scroll", highlightLastLinkPastFold, { passive: true });
+    highlightLastLinkPastFold();
+  }
+
+  // ==========================================================================
   // Back to Top Button
   // ==========================================================================
 
