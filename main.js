@@ -29,33 +29,89 @@
   const backgroundRegions = [skipLink, siteHeader, mainEl, siteFooter].filter(Boolean);
 
   // ==========================================================================
+  // Layers: mobile menu, language menu, lightbox
+  // ==========================================================================
+  //
+  // Which of them are open lives in exactly one place, `openLayers`, and only
+  // openLayer() / closeLayer() change it. The possible states:
+  //
+  //   none ──▶ menu ──▶ menu + lang      (on phones the language menu
+  //     │                                 sits inside the mobile menu)
+  //     ├──▶ lang
+  //     └──▶ lightbox                    (modal: closes the others first)
+  //
+  // Escape always closes the top layer only, and closing a layer closes any
+  // layer opened on top of it. Each layer's show()/hide() is the one place
+  // that updates the DOM for it.
+
+  const openLayers = [];
+
+  function openLayer(layer) {
+    if (openLayers.includes(layer)) return;
+    if (layer.modal) closeAllLayers();
+    openLayers.push(layer);
+    layer.show();
+    updateBackToTopState();
+  }
+
+  // restoreFocus: move focus back to the control that opened the layer, if
+  // focus was inside the layer (otherwise it'd be left on something hidden).
+  function closeLayer(layer, { restoreFocus = false } = {}) {
+    const i = openLayers.indexOf(layer);
+    if (i === -1) return;
+    const closing = openLayers.splice(i).reverse();
+    closing.forEach((l) => l.hide(restoreFocus && l === layer));
+    updateBackToTopState();
+  }
+
+  function closeAllLayers() {
+    if (openLayers.length) closeLayer(openLayers[0]);
+  }
+
+  const isModalOpen = () => openLayers.some((l) => l.modal);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && openLayers.length) {
+      closeLayer(openLayers[openLayers.length - 1], { restoreFocus: true });
+    }
+  });
+
+  // ==========================================================================
   // Mobile Navigation
   // ==========================================================================
 
   if (navToggle && navMenu) {
+    // aria-expanded and .open always change together, here and only here
+    function setMenuOpen(isOpen) {
+      navToggle.setAttribute("aria-expanded", String(isOpen));
+      navMenu.classList.toggle("open", isOpen);
+    }
+
+    const menuLayer = {
+      name: "menu",
+      show: () => setMenuOpen(true),
+      hide(restoreFocus) {
+        const focusWasInMenu = navMenu.contains(document.activeElement);
+        setMenuOpen(false);
+        if (restoreFocus && focusWasInMenu) navToggle.focus();
+      },
+    };
+
     navToggle.addEventListener("click", () => {
-      const isOpen = navToggle.getAttribute("aria-expanded") === "true";
-      navToggle.setAttribute("aria-expanded", !isOpen);
-      navMenu.classList.toggle("open");
+      if (openLayers.includes(menuLayer)) closeLayer(menuLayer);
+      else openLayer(menuLayer);
     });
 
     // Close menu when a link is clicked
     navMenu.addEventListener("click", (e) => {
-      if (e.target.tagName === "A") {
-        navToggle.setAttribute("aria-expanded", "false");
-        navMenu.classList.remove("open");
-      }
+      if (e.target.closest("a")) closeLayer(menuLayer);
     });
 
-    // Close menu on escape key, returning focus to the toggle if it was
-    // inside the menu (otherwise it would be stranded on a hidden link)
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && navMenu.classList.contains("open")) {
-        const focusWasInMenu = navMenu.contains(document.activeElement);
-        navToggle.setAttribute("aria-expanded", "false");
-        navMenu.classList.remove("open");
-        if (focusWasInMenu) navToggle.focus();
-      }
+    // Widening the window past the hamburger breakpoint hides the toggle;
+    // a menu left open would reappear on its own when it narrows again.
+    const mobileNav = window.matchMedia("(max-width: 940px)");
+    mobileNav.addEventListener("change", () => {
+      if (!mobileNav.matches) closeLayer(menuLayer);
     });
   }
 
@@ -66,60 +122,38 @@
   const langSwitcher = document.querySelector(".lang-switcher details");
 
   if (langSwitcher) {
-    document.addEventListener("click", (e) => {
-      if (langSwitcher.open && !langSwitcher.contains(e.target)) {
+    const langSummary = langSwitcher.querySelector("summary");
+
+    const langLayer = {
+      name: "lang",
+      show: () => (langSwitcher.open = true),
+      hide(restoreFocus) {
+        const focusWasInside = langSwitcher.contains(document.activeElement);
         langSwitcher.open = false;
-      }
-    });
-
-    langSwitcher.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && langSwitcher.open) {
-        e.stopPropagation();
-        langSwitcher.open = false;
-        langSwitcher.querySelector("summary").focus();
-      }
-    });
-  }
-
-  // ==========================================================================
-  // Active nav link on scroll (IntersectionObserver — no forced layout reads)
-  // ==========================================================================
-
-  const sections = document.querySelectorAll(".section[id]");
-  const navLinks = document.querySelectorAll(".nav-menu a[href^='#']");
-
-  if (sections.length && navLinks.length && "IntersectionObserver" in window) {
-    const sectionObserver = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          const id = entry.target.getAttribute("id");
-          navLinks.forEach((link) => {
-            link.classList.toggle("active", link.getAttribute("href") === "#" + id);
-          });
-        });
+        if (restoreFocus && focusWasInside) langSummary.focus();
       },
-      { rootMargin: "-40% 0px -55% 0px" }
-    );
+    };
 
-    sections.forEach((section) => sectionObserver.observe(section));
+    // Opening and closing goes through openLayer()/closeLayer() only, not
+    // the browser's own <details> toggling: its "toggle" event arrives a
+    // moment later, by which time another click may already have changed
+    // things, and it would reopen the menu on top of them.
+    langSummary.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (openLayers.includes(langLayer)) closeLayer(langLayer);
+      else openLayer(langLayer);
+    });
 
-    // The last section can't always be scrolled far enough to cross the
-    // observer's band above (there's a footer after it, and nothing pulls
-    // the band down to meet it), so it can get stuck showing the previous
-    // section as active. Patch that specific case cheaply — one
-    // getBoundingClientRect call on a single element, not a per-section
-    // loop like the old scroll handler this replaced.
-    const lastSection = sections[sections.length - 1];
+    // The browser can still open it by itself (find-in-page expands
+    // <details>). Read the state as it is now, not as the event remembers.
+    langSwitcher.addEventListener("toggle", () => {
+      if (langSwitcher.open) openLayer(langLayer);
+      else closeLayer(langLayer);
+    });
 
-    function highlightLastLinkPastFold() {
-      if (lastSection.getBoundingClientRect().bottom > window.innerHeight + 2) return;
-      navLinks.forEach((link) => link.classList.remove("active"));
-      navLinks[navLinks.length - 1].classList.add("active");
-    }
-
-    window.addEventListener("scroll", highlightLastLinkPastFold, { passive: true });
-    highlightLastLinkPastFold();
+    document.addEventListener("click", (e) => {
+      if (!langSwitcher.contains(e.target)) closeLayer(langLayer);
+    });
   }
 
   // ==========================================================================
@@ -132,7 +166,7 @@
     backToTop.classList.toggle("visible", isVisible);
     // Out of the tab order both when scrolled-out-of-view and while the
     // lightbox is open (it's part of the inert background then too).
-    backToTop.inert = !isVisible || !lightbox || !lightbox.hidden;
+    backToTop.inert = !isVisible || isModalOpen();
   }
 
   if (backToTop) {
@@ -147,6 +181,16 @@
   // ==========================================================================
   // Lightbox
   // ==========================================================================
+  //
+  //            open                      fade-out done
+  //   closed ────────▶ open ──close──▶ closing ────────▶ closed
+  //                     ▲                 │
+  //                     └──── open ───────┘   (reopened mid-fade)
+  //
+  // `phase` is the only record of where it is. Keys, swipes and backdrop
+  // clicks act only in "open"; everything the page does around the lightbox
+  // (inert background, scroll lock, focus) changes on the way into "open"
+  // and the way out of it, never in between.
 
   if (lightbox && lightboxContent && lightboxClose && lightboxPrev && lightboxNext) {
     // Created here rather than in the markup: an <img> needs a non-empty src
@@ -163,9 +207,13 @@
     const lightboxCounter = lightbox.querySelector(".lightbox-counter");
     const counterTemplate = lightbox.getAttribute("data-counter") || "{n} / {total}";
 
+    let phase = "closed"; // "closed" | "open" | "closing"
+    let fadeOutTimer = null;
     let currentGallery = [];
     let currentIndex = 0;
     let lastFocusedTrigger = null;
+
+    const hasMultiple = () => currentGallery.length > 1;
 
     // Each gallery photo is a real <button>, so it's reachable and
     // activatable by keyboard, not just by mouse click.
@@ -179,7 +227,7 @@
         currentGallery = galleryImages;
         currentIndex = galleryImages.indexOf(img);
         lastFocusedTrigger = trigger;
-        openLightbox();
+        openLayer(lightboxLayer);
       });
     });
 
@@ -189,37 +237,53 @@
       });
     }
 
-    function openLightbox() {
-      updateLightboxImage();
-      lightbox.hidden = false;
-      // Next frame, so the opacity transition starts from the hidden state
-      requestAnimationFrame(() => lightbox.classList.add("is-open"));
-      document.body.style.overflow = "hidden";
-
-      const hasMultiple = currentGallery.length > 1;
-      lightboxPrev.style.display = hasMultiple ? "" : "none";
-      lightboxNext.style.display = hasMultiple ? "" : "none";
-
-      setBackgroundInert(true);
-      updateBackToTopState();
-      lightboxClose.focus();
+    // How long the CSS opacity transition takes (near 0 with reduced motion)
+    function fadeDuration() {
+      return parseFloat(getComputedStyle(lightbox).transitionDuration) * 1000 || 0;
     }
 
-    function closeLightbox() {
-      lightbox.classList.remove("is-open");
-      lightbox.hidden = true;
-      lightboxWebp.removeAttribute("srcset");
-      lightboxImg.removeAttribute("src");
-      document.body.style.overflow = "";
+    const lightboxLayer = {
+      name: "lightbox",
+      modal: true,
 
-      setBackgroundInert(false);
-      updateBackToTopState();
+      show() {
+        clearTimeout(fadeOutTimer);
+        phase = "open";
+        updateLightboxImage();
+        lightboxPrev.style.display = hasMultiple() ? "" : "none";
+        lightboxNext.style.display = hasMultiple() ? "" : "none";
+        lightbox.hidden = false;
+        // Next frame, so the fade starts from transparent — unless it was
+        // closed again within that frame.
+        requestAnimationFrame(() => {
+          if (phase === "open") lightbox.classList.add("is-open");
+        });
+        document.body.style.overflow = "hidden";
+        setBackgroundInert(true);
+        lightboxClose.focus();
+      },
 
-      if (lastFocusedTrigger) {
-        lastFocusedTrigger.focus();
-        lastFocusedTrigger = null;
-      }
-    }
+      hide() {
+        phase = "closing";
+        lightbox.classList.remove("is-open");
+        document.body.style.overflow = "";
+        setBackgroundInert(false);
+        if (lastFocusedTrigger) {
+          lastFocusedTrigger.focus();
+          lastFocusedTrigger = null;
+        }
+        // Stay displayed until the fade-out has played, then really hide
+        fadeOutTimer = setTimeout(() => {
+          if (phase !== "closing") return;
+          phase = "closed";
+          lightbox.hidden = true;
+          lightboxWebp.removeAttribute("srcset");
+          lightboxImg.removeAttribute("src");
+        }, fadeDuration());
+      },
+    };
+
+    const closeLightbox = () => closeLayer(lightboxLayer);
 
     function showPrev() {
       currentIndex = (currentIndex - 1 + currentGallery.length) % currentGallery.length;
@@ -239,10 +303,9 @@
       lightboxImg.src = img.getAttribute("data-full") || img.src;
       lightboxImg.alt = img.alt;
       if (lightboxCounter) {
-        lightboxCounter.textContent =
-          currentGallery.length > 1
-            ? counterTemplate.replace("{n}", currentIndex + 1).replace("{total}", currentGallery.length)
-            : "";
+        lightboxCounter.textContent = hasMultiple()
+          ? counterTemplate.replace("{n}", currentIndex + 1).replace("{total}", currentGallery.length)
+          : "";
       }
     }
 
@@ -250,54 +313,51 @@
     lightboxPrev.addEventListener("click", showPrev);
     lightboxNext.addEventListener("click", showNext);
 
-    // A swipe that starts on the photo and ends on the backdrop also produces
-    // a click on the backdrop — that one must not close the lightbox.
-    let ignoreNextClick = false;
+    // One record per pointer press: where it started and whether it turned
+    // into a swipe. A click closes the lightbox only if the whole press was
+    // a tap on the backdrop — a swipe that starts on the photo and ends on
+    // the backdrop also produces a click there, and must not close it.
+    let press = null;
+    const isBackdrop = (el) => el === lightbox || el === lightboxContent;
 
-    // Close on backdrop click
-    lightbox.addEventListener("click", (e) => {
-      if (ignoreNextClick) {
-        ignoreNextClick = false;
-        return;
-      }
-      if (e.target === lightbox || e.target === lightboxContent) {
-        closeLightbox();
-      }
+    lightbox.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary) return;
+      press = { x: e.clientX, onBackdrop: isBackdrop(e.target), touch: e.pointerType !== "mouse", swiped: false };
     });
 
     // Swipe left/right on touch screens. Ignored while pinch-zoomed, so
     // panning around a zoomed photo doesn't change it.
-    let swipeStartX = null;
-    lightbox.addEventListener("pointerdown", (e) => {
-      if (e.pointerType !== "mouse" && e.isPrimary) swipeStartX = e.clientX;
-    });
     lightbox.addEventListener("pointerup", (e) => {
-      if (swipeStartX === null) return;
-      const dx = e.clientX - swipeStartX;
-      swipeStartX = null;
+      if (!press || !press.touch || phase !== "open") return;
+      const dx = e.clientX - press.x;
       const zoomed = window.visualViewport && window.visualViewport.scale > 1.01;
-      if (zoomed || Math.abs(dx) < 50 || currentGallery.length < 2) return;
-      ignoreNextClick = true;
-      setTimeout(() => (ignoreNextClick = false), 400);
+      if (zoomed || Math.abs(dx) < 50 || !hasMultiple()) return;
+      press.swiped = true;
       if (dx < 0) showNext();
       else showPrev();
     });
+
     lightbox.addEventListener("pointercancel", () => {
-      swipeStartX = null;
+      press = null;
     });
 
-    // Keyboard navigation. The inert background keeps Tab from moving
-    // focus INTO the rest of the page, but it doesn't wrap focus back to
-    // the start when Tab is pressed past the last lightbox control (it
-    // just runs out of focusable elements) — that part still needs
-    // handling explicitly.
+    lightbox.addEventListener("click", (e) => {
+      const p = press;
+      press = null;
+      if (phase !== "open" || !isBackdrop(e.target)) return;
+      if (p && (p.swiped || !p.onBackdrop)) return;
+      closeLightbox();
+    });
+
+    // Keyboard navigation (Escape is handled with the other layers above).
+    // The inert background keeps Tab from moving focus INTO the rest of the
+    // page, but it doesn't wrap focus back to the start when Tab is pressed
+    // past the last lightbox control (it just runs out of focusable
+    // elements) — that part still needs handling explicitly.
     document.addEventListener("keydown", (e) => {
-      if (lightbox.hidden) return;
+      if (phase !== "open") return;
 
       switch (e.key) {
-        case "Escape":
-          closeLightbox();
-          break;
         case "ArrowLeft":
           showPrev();
           break;
@@ -305,9 +365,7 @@
           showNext();
           break;
         case "Tab": {
-          const focusable = [lightboxClose, lightboxPrev, lightboxNext].filter(
-            (el) => el.style.display !== "none"
-          );
+          const focusable = hasMultiple() ? [lightboxClose, lightboxPrev, lightboxNext] : [lightboxClose];
           const first = focusable[0];
           const last = focusable[focusable.length - 1];
           if (e.shiftKey && document.activeElement === first) {

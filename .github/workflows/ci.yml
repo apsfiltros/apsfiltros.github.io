@@ -32,8 +32,15 @@ jobs:
       - name: Build pages from src/ and lang/
         run: node build.mjs
 
+      - name: Install Playwright and Chromium for the browser tests
+        run: |
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+
       - name: Test
         run: npm test
+        env:
+          REQUIRE_BROWSER: "1"  # fail, don't skip, if the browser tests can't run
 
       - name: Validate HTML
         run: npm run validate-html
