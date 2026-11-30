@@ -159,42 +159,62 @@
   // ==========================================================================
   // Active nav link on scroll (IntersectionObserver — no forced layout reads)
   // ==========================================================================
+  //
+  //   scrolled to the top ────────┐
+  //   sections crossing the band ─┼──▶ activeSectionId() ──▶ a.active
+  //   scrolled to the bottom ─────┘
+  //
+  // One rule, one writer. The band is a thin strip ~40% down the viewport;
+  // the section in it is the one being read. On a tall screen the first and
+  // last sections can't always reach it (the hero and the footer are
+  // short), so at the very top and bottom they win instead, and stop
+  // winning as soon as you scroll away (the old one-way patch for the last
+  // one didn't).
 
-  const sections = document.querySelectorAll(".section[id]");
+  const sections = Array.from(document.querySelectorAll(".section[id]"));
   const navLinks = document.querySelectorAll(".nav-menu a[href^='#']");
 
   if (sections.length && navLinks.length && "IntersectionObserver" in window) {
+    const inBand = new Set();
+    const firstSection = sections[0];
+    const lastSection = sections[sections.length - 1];
+    let activeId = null;
+
+    function activeSectionId() {
+      if (window.scrollY <= 2) return firstSection.id;
+      if (lastSection.getBoundingClientRect().bottom <= window.innerHeight + 2) return lastSection.id;
+      // Two sections can share the band at a boundary: take the lower one,
+      // whose top has crossed it. None (between sections): keep the last one.
+      const current = sections.filter((s) => inBand.has(s)).pop();
+      return current ? current.id : activeId;
+    }
+
+    function updateActiveLink() {
+      const id = activeSectionId();
+      if (id === activeId) return;
+      activeId = id;
+      navLinks.forEach((link) => {
+        link.classList.toggle("active", link.getAttribute("href") === "#" + id);
+      });
+    }
+
     const sectionObserver = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          const id = entry.target.getAttribute("id");
-          navLinks.forEach((link) => {
-            link.classList.toggle("active", link.getAttribute("href") === "#" + id);
-          });
+          if (entry.isIntersecting) inBand.add(entry.target);
+          else inBand.delete(entry.target);
         });
+        updateActiveLink();
       },
       { rootMargin: "-40% 0px -55% 0px" }
     );
 
     sections.forEach((section) => sectionObserver.observe(section));
 
-    // The last section can't always be scrolled far enough to cross the
-    // observer's band above (there's a footer after it, and nothing pulls
-    // the band down to meet it), so it can get stuck showing the previous
-    // section as active. Patch that specific case cheaply — one
-    // getBoundingClientRect call on a single element, not a per-section
-    // loop like the old scroll handler this replaced.
-    const lastSection = sections[sections.length - 1];
-
-    function highlightLastLinkPastFold() {
-      if (lastSection.getBoundingClientRect().bottom > window.innerHeight + 2) return;
-      navLinks.forEach((link) => link.classList.remove("active"));
-      navLinks[navLinks.length - 1].classList.add("active");
-    }
-
-    window.addEventListener("scroll", highlightLastLinkPastFold, { passive: true });
-    highlightLastLinkPastFold();
+    // Only the top/bottom inputs need scroll events: scrollY plus one
+    // getBoundingClientRect call on a single element.
+    window.addEventListener("scroll", updateActiveLink, { passive: true });
+    updateActiveLink();
   }
 
   // ==========================================================================

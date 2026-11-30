@@ -228,3 +228,18 @@ test("the nav link of the section being read is highlighted", { skip }, async ()
   assert.equal(await activeLink(p), "#contato");
   await p.close();
 });
+
+test("on a tall screen: first link at the very top, last at the bottom, and back off it when scrolling up", { skip }, async () => {
+  // A tall window: at the very bottom the band is still inside the section
+  // before the last one, which is the case the old code got stuck in.
+  const p = await page({ width: 1280, height: 1400 });
+  await p.waitForTimeout(300);
+  assert.equal(await activeLink(p), "#home", "at the very top");
+  await jumpTo(p);
+  await p.waitForTimeout(300);
+  assert.equal(await activeLink(p), "#contato");
+  await p.evaluate(() => window.scrollBy({ top: -400, behavior: "instant" }));
+  await p.waitForTimeout(300);
+  assert.equal(await activeLink(p), "#fitas");
+  await p.close();
+});
