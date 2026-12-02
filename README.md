@@ -63,7 +63,11 @@ preview link.
 
 - `npm test` — generated files match their sources, every language has every
   text, links and images exist, metadata and structured data are valid,
-  nothing would be blocked by the security policy, and more.
+  nothing would be blocked by the security policy, and more. With Playwright
+  installed (`npm install --no-save playwright`, then
+  `npx playwright install chromium`) it also drives the menus and the photo
+  viewer in a real browser (`tests/browser.test.mjs`); without it those are
+  skipped. CI always runs them.
 - `npm run validate-html` — HTML validation.
 
 CI (`.github/workflows/ci.yml`) runs the build and both checks on every pull
