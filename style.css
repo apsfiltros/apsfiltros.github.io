@@ -653,6 +653,11 @@ a:hover {
   opacity: 1;
 }
 
+/* While it fades out after closing, clicks go through to the page */
+.lightbox:not(.is-open) {
+  pointer-events: none;
+}
+
 .lightbox[hidden] {
   display: none;
 }
