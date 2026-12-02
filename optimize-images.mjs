@@ -12,9 +12,15 @@
 //   3. npm run optimize-images
 //   4. list it in src/galleries.json, add its alt text to every lang/*.json
 //      under "gallery", then run node build.mjs
+//
+// It also records a fingerprint of each original in
+// img/original/fingerprints.json, so the build can tell when a photo was
+// added or replaced without this being run (it fails, rather than quietly
+// shipping the old version).
 
 import sharp from "sharp";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +34,9 @@ const SIZES = [
 ];
 
 const sources = readdirSync(ORIGINAL_DIR).filter((f) => /\.jpe?g$/i.test(f)).sort();
+// Same function in build.mjs, which checks these
+const fingerprint = (bytes) => "sha256-" + createHash("sha256").update(bytes).digest("hex");
+const fingerprints = {};
 
 for (const file of sources) {
   const name = basename(file).replace(/\.jpe?g$/i, "");
@@ -54,6 +63,9 @@ for (const file of sources) {
     ]);
     console.log(`  ${name}${size.suffix}: ${info.width}x${info.height}px`);
   }
+  fingerprints[file] = fingerprint(readFileSync(join(ORIGINAL_DIR, file)));
 }
+
+writeFileSync(join(ORIGINAL_DIR, "fingerprints.json"), JSON.stringify(fingerprints, null, 2) + "\n");
 
 console.log(`\nDone: ${sources.length} photos from img/original/.`);

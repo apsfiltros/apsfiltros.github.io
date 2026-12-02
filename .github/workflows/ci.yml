@@ -59,7 +59,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add index.html en/index.html es/index.html fr/index.html vi/index.html zh/index.html 404.html sitemap.xml llms.txt
+          # Exactly the files the build generates, from the build itself, so a
+          # new language's page can't be left out
+          git add -- $(node build.mjs --list)
           if git diff --cached --quiet; then
             echo "Generated pages already match the sources."
             exit 0

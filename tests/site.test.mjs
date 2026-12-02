@@ -1,7 +1,7 @@
 // Run with: npm test   (Node's built-in test runner — no dependencies)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, statSync, mkdtempSync, cpSync, symlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, statSync, mkdtempSync, cpSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -59,12 +59,14 @@ test("generated files are in sync with src/ and lang/ (node build.mjs --check)",
 });
 
 // Runs build.mjs on a throwaway copy of the sources after `mutate` edits it.
-function buildCopy(mutate) {
+// copyImg: a real copy of img/ (about 10 MB) instead of a link, to edit photos.
+function buildCopy(mutate, { copyImg = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "aps-build-"));
   for (const f of ["build.mjs", "src", "lang", "style.css", "main.js", "sitemap.xml"]) {
     cpSync(join(ROOT, f), join(dir, f), { recursive: true });
   }
-  symlinkSync(join(ROOT, "img"), join(dir, "img"));
+  if (copyImg) cpSync(join(ROOT, "img"), join(dir, "img"), { recursive: true });
+  else symlinkSync(join(ROOT, "img"), join(dir, "img"));
   mutate(dir);
   const r = spawnSync(process.execPath, ["build.mjs"], { cwd: dir, encoding: "utf8" });
   return { ...r, dir };
@@ -89,6 +91,47 @@ test("a quote in a translated title can't break the HTML attribute it lands in",
   assert.equal(r.status, 0, r.stderr);
   const html = readFileSync(join(r.dir, "index.html"), "utf8");
   assert.ok(html.includes('<meta property="og:title" content="Filtros &quot;APS&quot; &amp; cia">'));
+});
+
+// Photo states (see photoStates() in build.mjs): only OK builds.
+const galleriesFile = (dir) => join(dir, "src/galleries.json");
+
+test("photo replaced in img/original/ without re-optimizing: build fails (STALE)", () => {
+  const r = buildCopy((dir) => appendFileSync(join(dir, "img/original/foto01.jpg"), "x"), { copyImg: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /foto01\.jpg: changed since it was optimized/);
+});
+
+test("photo added to img/original/ without optimizing: build fails (NEW)", () => {
+  const r = buildCopy((dir) => cpSync(join(dir, "img/original/foto01.jpg"), join(dir, "img/original/foto99.jpg")), {
+    copyImg: true,
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /foto99\.jpg: not optimized yet/);
+});
+
+test("photo in no gallery: build fails (UNLISTED)", () => {
+  const r = buildCopy((dir) => editJson(galleriesFile(dir), (g) => g.industrial.pop()));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /foto07\.jpg: in no gallery/);
+});
+
+test("gallery lists a photo that doesn't exist: build fails (MISSING)", () => {
+  const r = buildCopy((dir) => editJson(galleriesFile(dir), (g) => g.industrial.push("foto42")));
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /lists "foto42", but there's no img\/original\/foto42\.jpg/);
+});
+
+test("every page the build generates is committed by CI, validated, and tested", () => {
+  const listed = spawnSync(process.execPath, ["build.mjs", "--list"], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  const files = listed.stdout.trim().split("\n");
+  assert.match(read(".github/workflows/ci.yml"), /git add -- \$\(node build\.mjs --list\)/);
+  const validated = JSON.parse(read("package.json")).scripts["validate-html"];
+  for (const f of files.filter((f) => f.endsWith(".html"))) {
+    assert.ok(validated.split(/\s+/).includes(f), `npm run validate-html doesn't check ${f}`);
+    if (f !== "404.html") assert.ok(PAGES.some((p) => p.file === f), `tests/site.test.mjs PAGES is missing ${f}`);
+  }
 });
 
 test("every language file has exactly the keys of pt-BR.json", () => {
