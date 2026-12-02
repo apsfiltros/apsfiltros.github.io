@@ -5,6 +5,8 @@
 //   node build.mjs           write the generated files
 //   node build.mjs --check   write nothing; exit 1 if any generated file is
 //                            out of date or a translation is missing (CI)
+//   node build.mjs --list    print the generated files' paths, one per line
+//                            (CI commits exactly these)
 //
 // Generated (never edit by hand): index.html, {en,es,fr,vi,zh}/index.html,
 // 404.html, sitemap.xml, llms.txt.
@@ -16,7 +18,7 @@
 //   {{gallery:name}}  the photo gallery listed under that name in src/galleries.json
 //   {{NAME}}          a value computed here (canonical URL, hreflang links...)
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -24,6 +26,7 @@ import { dirname, join } from "node:path";
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const SITE = "https://www.apsfiltros.com.br";
 const CHECK = process.argv.includes("--check");
+const LIST = process.argv.includes("--list");
 
 const LANGS = [
   { code: "pt-BR", path: "", ogLocale: "pt_BR", file: "pt-BR.json", label: "Português" },
@@ -60,6 +63,8 @@ function flattenKeys(obj, prefix = "") {
 }
 
 const shortHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 10);
+// Same function in optimize-images.mjs, which records these for img/original/
+const fingerprint = (bytes) => "sha256-" + createHash("sha256").update(bytes).digest("hex");
 
 // --------------------------------------------------------------------------
 // Inputs
@@ -104,6 +109,52 @@ function jpegSize(rel) {
     i += 2 + buf.readUInt16BE(i + 2);
   }
   throw new Error(`${rel}: no JPEG size found`);
+}
+
+// Every product photo is in exactly one of these states, worked out from
+// img/original/, the fingerprints optimize-images.mjs records next to them,
+// and src/galleries.json. Only OK builds.
+//
+//   NEW       in img/original/ but never optimized    → npm run optimize-images
+//   STALE     original replaced since it was optimized → npm run optimize-images
+//   UNLISTED  optimized, but in no gallery             → list it in src/galleries.json, or delete it
+//   MISSING   in a gallery, but no original            → add img/original/<name>.jpg
+//   OK
+const FINGERPRINTS = "img/original/fingerprints.json";
+
+function photoStates() {
+  const originalsDir = join(ROOT, "img", "original");
+  const originals = readdirSync(originalsDir).filter((f) => /\.jpe?g$/i.test(f));
+  const fingerprints = existsSync(join(ROOT, FINGERPRINTS)) ? JSON.parse(read(FINGERPRINTS)) : {};
+  const listed = new Set(Object.values(galleries).flat());
+  const nameOf = (file) => file.replace(/\.jpe?g$/i, "");
+
+  const states = originals.map((file) => {
+    const name = nameOf(file);
+    const recorded = fingerprints[file];
+    const state = !recorded
+      ? "NEW"
+      : recorded !== fingerprint(readFileSync(join(originalsDir, file)))
+        ? "STALE"
+        : !listed.has(name)
+          ? "UNLISTED"
+          : "OK";
+    return { name, file, state };
+  });
+  const haveOriginal = new Set(states.map((p) => p.name));
+  for (const name of listed) if (!haveOriginal.has(name)) states.push({ name, file: `${name}.jpg`, state: "MISSING" });
+  return states;
+}
+
+const PHOTO_FIX = {
+  NEW: (p) => `img/original/${p.file}: not optimized yet — run npm run optimize-images`,
+  STALE: (p) => `img/original/${p.file}: changed since it was optimized, the site still shows the old one — run npm run optimize-images`,
+  UNLISTED: (p) => `img/original/${p.file}: in no gallery — add "${p.name}" to src/galleries.json, or delete the photo`,
+  MISSING: (p) => `src/galleries.json lists "${p.name}", but there's no img/original/${p.file}`,
+};
+
+for (const photo of photoStates()) {
+  if (photo.state !== "OK") errors.push(PHOTO_FIX[photo.state](photo));
 }
 
 // Each photo needs four files from optimize-images.mjs: <name>_small.{jpg,webp}
@@ -380,7 +431,9 @@ if (errors.length) {
   process.exit(1);
 }
 
-if (CHECK) {
+if (LIST) {
+  console.log(outputs.map((o) => o.file).join("\n"));
+} else if (CHECK) {
   const stale = outputs.filter(({ file, content }) => !existsSync(join(ROOT, file)) || read(file) !== content);
   if (stale.length) {
     console.error(`Out of date — run \`node build.mjs\` and commit:\n  ${stale.map((o) => o.file).join("\n  ")}`);

@@ -48,7 +48,10 @@ browsers can cache them for a year, and the build updates the hash.
 **Add or replace a product photo**
 1. Put the full-size JPEG in `img/original/` (e.g. `img/original/foto08.jpg`).
    Don't put photos straight into `img/` — those files are generated.
-2. `npm install` (first time only), then `npm run optimize-images`.
+2. `npm install` (first time only), then `npm run optimize-images`. It also
+   records a fingerprint of each original in `img/original/fingerprints.json`;
+   if a photo is added or replaced without this step, the build stops and
+   says which one, instead of quietly keeping the old version on the site.
 3. Add the name (`foto08`) to the right gallery in `src/galleries.json`.
 4. Add its description under `"gallery"` in every `lang/*.json` — that's the
    text screen readers and search engines get for the photo.
